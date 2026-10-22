@@ -12,6 +12,7 @@ import (
 	"io"
 	"me_exporter/Me"
 	"me_exporter/config"
+	"net"
 	"net/http"
 	netUrl "net/url"
 	"regexp"
@@ -23,6 +24,13 @@ import (
 const (
 	namespace       = "me"
 	invalid_session = "invalid session"
+)
+
+// Timeouts for requests to the ME controllers. Tests make them shorter.
+var (
+	dialTimeout           = 5 * time.Second
+	responseHeaderTimeout = 15 * time.Second
+	requestTimeout        = 20 * time.Second
 )
 
 var (
@@ -72,13 +80,14 @@ type MeMetrics struct {
 
 func NewMeMetrics(instance string, logger log.Logger) (me *MeMetrics) {
 	me = &MeMetrics{logger: logger, instance: instance}
-	me.client = me.NewClient()
 
 	aEntry := config.FindAuth(instance)
 	if aEntry == nil {
 		_ = level.Error(logger).Log("msg", "Erro no aEntry:", aEntry)
+		me.client = newClient(false)
 		return
 	}
+	me.client = newClient(aEntry.DisableKeepAlive)
 
 	// The first Collect logs in (see ensureSession).
 	me.baseUrl = aEntry.Url
@@ -577,14 +586,24 @@ func (meMetrics *MeMetrics) Me4Request(url string) (req *http.Request, err error
 	}
 	return
 }
-func (meMetrics *MeMetrics) NewClient() (client *http.Client) {
-	client = &http.Client{
+
+// newClient makes the HTTP client for one target. No request can hang
+// forever, and idle connections close before the controller drops them.
+// MaxConnsPerHost caps the connections that overlapping scrapes can open.
+func newClient(disableKeepAlive bool) *http.Client {
+	return &http.Client{
+		Timeout: requestTimeout,
 		Transport: &http.Transport{
-			//IdleConnTimeout: 30 * time.Second,
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+			DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   dialTimeout,
+			ResponseHeaderTimeout: responseHeaderTimeout,
+			IdleConnTimeout:       30 * time.Second,
+			MaxIdleConnsPerHost:   2,
+			MaxConnsPerHost:       4,
+			DisableKeepAlives:     disableKeepAlive,
+			TLSClientConfig:       &tls.Config{InsecureSkipVerify: true},
 		},
 	}
-	return
 }
 func (meMetrics *MeMetrics) ClientDo(urlMe string) ([]byte, error) {
 	req, err := meMetrics.Me4Request(urlMe)
