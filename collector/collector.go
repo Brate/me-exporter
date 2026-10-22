@@ -649,15 +649,12 @@ func (meMetrics *MeMetrics) NewClient() (client *http.Client) {
 	return
 }
 func (meMetrics *MeMetrics) ClientDo(urlMe string) ([]byte, error) {
-	//client := meMetrics.NewClient()
 	req, err := meMetrics.Me4Request(urlMe)
 	if err != nil {
 		_ = level.Error(meMetrics.logger).Log("msg", "Erro ao criar request", "error", err)
 		return nil, err
 	}
 
-	//msg := fmt.Sprintf("requesting %v", urlMe)
-	//_ = level.Info(meMetrics.logger).Log("msg", msg)
 	resp, err := meMetrics.client.Do(req)
 	if err != nil {
 		//_ = level.Error(meMetrics.logger).Log("msg", "request error", "error", err)
