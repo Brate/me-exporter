@@ -21,6 +21,14 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "hash" {
+		if err := runHash(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	flag.Parse()
 	config.LoadConfig()
 
