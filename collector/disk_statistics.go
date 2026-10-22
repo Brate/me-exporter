@@ -119,11 +119,12 @@ func NewDiskStatistics(me *MeMetrics, logger log.Logger) (Coletor, error) {
 }
 
 func (ds diskStatistics) Update(ch chan<- prometheus.Metric) error {
-	if err := ds.meSession.DiskStatistics(); err != nil {
+	items, err := ds.meSession.DiskStatistics()
+	if err != nil {
 		return err
 	}
 
-	for _, disk := range ds.meSession.diskStatistic {
+	for _, disk := range items {
 		ch <- prometheus.MustNewConstMetric(ds.powerOnHours.desc, ds.powerOnHours.tipo, float64(disk.PowerOnHours), disk.Location)
 		ch <- prometheus.MustNewConstMetric(ds.readCount.desc, ds.readCount.tipo, float64(disk.NumberOfReads), disk.Location)
 		ch <- prometheus.MustNewConstMetric(ds.writeCount.desc, ds.writeCount.tipo, float64(disk.NumberOfWrites), disk.Location)

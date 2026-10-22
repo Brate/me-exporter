@@ -136,11 +136,12 @@ func NewVolumeStatisticsCollector(me *MeMetrics, logger log.Logger) (Coletor, er
 }
 
 func (v volumeStatistics) Update(ch chan<- prometheus.Metric) error {
-	if err := v.meSession.VolumeStatistics(); err != nil {
+	items, err := v.meSession.VolumeStatistics()
+	if err != nil {
 		return err
 	}
 
-	for _, volume := range v.meSession.volumeStatistics {
+	for _, volume := range items {
 		ch <- v.numberOfReads.constMetric(float64(volume.NumberOfReads), volume.VolumeName)
 		ch <- v.numberOfWrites.constMetric(float64(volume.NumberOfWrites), volume.VolumeName)
 		ch <- v.dataRead.constMetric(float64(volume.DataReadNumeric), volume.VolumeName)

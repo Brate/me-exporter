@@ -5,6 +5,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"log"
 	"os"
+	"sync"
 )
 
 var (
@@ -14,15 +15,13 @@ var (
 
 	authPath      = flag.String("auth.file", "./auth.yaml", "Path to auth.yaml file.")
 	ListenAddress = flag.String("web.listen-address", ":10005", "Address on which to expose metrics and web interface.")
+
+	// cfgMu guards ExporterConfig. SIGHUP replaces it while scrapes read it.
+	cfgMu sync.RWMutex
 )
 
 type Config struct {
 	Instances []AuthEntry `yaml:"auth"`
-}
-
-func init() {
-	flag.Parse()
-	LoadConfig()
 }
 
 func LoadConfig() {
@@ -43,11 +42,24 @@ func LoadYAML(path string) (err error) {
 		return
 	}
 
+	cfgMu.Lock()
 	ExporterConfig = newConfig
+	cfgMu.Unlock()
 	return
 }
+
+// FindAuth returns the auth entry for an instance. It is safe for concurrent use.
+func FindAuth(instance string) *AuthEntry {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
+	if ExporterConfig == nil {
+		return nil
+	}
+	return ExporterConfig.FindAuthByInstance(instance)
+}
+
 func (c *Config) FindAuthByInstance(instance string) *AuthEntry {
-	for _, inst := range ExporterConfig.Instances {
+	for _, inst := range c.Instances {
 		if inst.Instance == instance {
 			return &inst
 		}

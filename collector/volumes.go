@@ -134,11 +134,12 @@ func NewVolumesCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 }
 
 func (v volumes) Update(ch chan<- prometheus.Metric) error {
-	if err := v.meSession.Volumes(); err != nil {
+	items, err := v.meSession.Volumes()
+	if err != nil {
 		return err
 	}
 
-	for _, vol := range v.meSession.volumes {
+	for _, vol := range items {
 		ch <- v.up.constMetric(1, vol.VolumeName, vol.Wwn, vol.VirtualDiskName,
 			vol.Snapshot, vol.VolumeParent, vol.SnapPool,
 			vol.VolumeGroup, vol.GroupKey)

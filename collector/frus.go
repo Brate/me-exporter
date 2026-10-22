@@ -28,13 +28,14 @@ func NewFruCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 	}, nil
 }
 func (f fru) Update(ch chan<- prometheus.Metric) error {
-	if err := f.meSession.Frus(); err != nil {
+	items, err := f.meSession.Frus()
+	if err != nil {
 		return err
 	}
 
 	is := h.IntToString
 
-	for _, fru := range f.meSession.frus {
+	for _, fru := range items {
 		ch <- prometheus.MustNewConstMetric(f.status.desc, f.status.tipo,
 			float64(fru.FruStatusNumeric), fru.Name, fru.FruStatus, fru.FruLocation, is(fru.EnclosureID))
 	}

@@ -81,11 +81,12 @@ func NewPortsCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 }
 
 func (p ports) Update(ch chan<- prometheus.Metric) error {
-	if err := p.meSession.Ports(); err != nil {
+	items, err := p.meSession.Ports()
+	if err != nil {
 		return err
 	}
 
-	for _, port := range p.meSession.ports {
+	for _, port := range items {
 		ch <- p.up.constMetric(1, port.Port, port.PortType, port.Media)
 		ch <- p.controller.constMetric(float64(port.ControllerNumeric), port.Port, port.Controller)
 		ch <- p.portType.constMetric(float64(port.PortTypeNumeric), port.Port, port.PortType)

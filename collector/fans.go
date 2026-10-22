@@ -52,12 +52,12 @@ func NewFansCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 }
 
 func (f fans) Update(ch chan<- prometheus.Metric) error {
-	err := f.meSession.Fans()
+	items, err := f.meSession.Fans()
 	if err != nil {
 		return err
 	}
 
-	for _, fan := range f.meSession.fans {
+	for _, fan := range items {
 		ch <- f.up.constMetric(1, fan.DurableID, fan.Name, fan.Location)
 		ch <- f.status.constMetric(float64(fan.StatusNumeric), fan.DurableID, fan.Status)
 		ch <- f.statusSes.constMetric(float64(fan.StatusSesNumeric), fan.DurableID, fan.StatusSes)

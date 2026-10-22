@@ -118,11 +118,12 @@ func NewControllerStatisticsCollector(me *MeMetrics, logger log.Logger) (Coletor
 }
 
 func (c *controllerStatisticsCollector) Update(ch chan<- prometheus.Metric) error {
-	if err := c.meSession.ControllerStatistics(); err != nil {
+	items, err := c.meSession.ControllerStatistics()
+	if err != nil {
 		return err
 	}
 
-	for _, stats := range c.meSession.controllerStatistics {
+	for _, stats := range items {
 		ch <- prometheus.MustNewConstMetric(c.cpuLoad.desc, c.cpuLoad.tipo, float64(stats.CPULoad), stats.DurableID)
 		ch <- prometheus.MustNewConstMetric(c.powerOnTime.desc, c.powerOnTime.tipo, float64(stats.PowerOnTime), stats.DurableID)
 		ch <- prometheus.MustNewConstMetric(c.writeCacheUsed.desc, c.writeCacheUsed.tipo, float64(stats.WriteCacheUsed), stats.DurableID)

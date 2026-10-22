@@ -363,14 +363,15 @@ func NewEnclosuresCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 }
 
 func (e enclosures) Update(ch chan<- prometheus.Metric) error {
-	if err := e.meSession.Enclosures(); err != nil {
+	items, err := e.meSession.Enclosures()
+	if err != nil {
 		return err
 	}
 
 	is := h.IntToString
 	sf := h.StringToFloat
 
-	for _, enc := range e.meSession.enclosures {
+	for _, enc := range items {
 		ch <- e.up.constMetric(1, enc.DurableID, enc.EnclosureWwn, enc.Location, is(enc.RackNumber), is(enc.RackPosition))
 		ch <- e.numberOfCoolingsElements.constMetric(float64(enc.NumberOfCoolingsElements), enc.DurableID)
 		ch <- e.numberOfDisks.constMetric(float64(enc.NumberOfDisks), enc.DurableID)

@@ -67,11 +67,12 @@ func NewPortStatisticsCollector(me *MeMetrics, logger log.Logger) (Coletor, erro
 }
 
 func (p portStatistics) Update(ch chan<- prometheus.Metric) error {
-	if err := p.meSession.PortStatistics(); err != nil {
+	items, err := p.meSession.PortStatistics()
+	if err != nil {
 		return err
 	}
 
-	for _, portStats := range p.meSession.portStatistics {
+	for _, portStats := range items {
 		ch <- p.numberOfReads.constMetric(float64(portStats.NumberOfReads), portStats.DurableID)
 		ch <- p.numberOfWrites.constMetric(float64(portStats.NumberOfWrites), portStats.DurableID)
 		ch <- p.dataRead.constMetric(float64(portStats.DataReadNumeric), portStats.DurableID)

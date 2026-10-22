@@ -30,11 +30,12 @@ func NewServiceTagInfoCollector(me *MeMetrics, logger log.Logger) (Coletor, erro
 }
 
 func (s serviceTagInfo) Update(ch chan<- prometheus.Metric) error {
-	if err := s.meSession.ServiceTag(); err != nil {
+	items, err := s.meSession.ServiceTag()
+	if err != nil {
 		return err
 	}
 
-	for _, sti := range s.meSession.serviceTag {
+	for _, sti := range items {
 		ch <- prometheus.MustNewConstMetric(s.enclosureID.desc, s.enclosureID.tipo,
 			float64(sti.EnclosureID), sti.ServiceTag)
 	}

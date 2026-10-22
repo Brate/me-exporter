@@ -98,11 +98,12 @@ func NewDiskGroupStatisticsCollector(me *MeMetrics, logger log.Logger) (Coletor,
 }
 
 func (dk *diskGroupStatistics) Update(ch chan<- prometheus.Metric) error {
-	if err := dk.meSession.DiskGroupStatistics(); err != nil {
+	items, err := dk.meSession.DiskGroupStatistics()
+	if err != nil {
 		return err
 	}
 
-	for _, dgs := range dk.meSession.diskGroupsStatistics {
+	for _, dgs := range items {
 		ch <- prometheus.MustNewConstMetric(dk.timeSinceReset.desc, dk.timeSinceReset.tipo, float64(dgs.TimeSinceReset), dgs.Name)
 		ch <- prometheus.MustNewConstMetric(dk.numberOfReads.desc, dk.numberOfReads.tipo, float64(dgs.NumberOfReads), dgs.Name)
 		ch <- prometheus.MustNewConstMetric(dk.numberOfWrites.desc, dk.numberOfWrites.tipo, float64(dgs.NumberOfWrites), dgs.Name)

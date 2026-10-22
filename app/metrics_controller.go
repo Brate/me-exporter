@@ -10,10 +10,13 @@ import (
 	"me_exporter/collector"
 	"net"
 	"net/http"
+	"sync"
 )
 
 var (
 	mcMap = make(map[string]metricsCollector)
+	// mcMu guards mcMap. Concurrent HTTP handlers read and write it.
+	mcMu sync.Mutex
 )
 
 type metricsCollector struct {
@@ -69,6 +72,9 @@ func (m *MetricsController) Handler(w http.ResponseWriter, r *http.Request) {
 }
 
 func getMetricsCollector(ipStr string, logger log.Logger) metricsCollector {
+	mcMu.Lock()
+	defer mcMu.Unlock()
+
 	mc, ok := mcMap[ipStr]
 	if ok && len(mc.collector.Coletores) > 0 {
 		return mc

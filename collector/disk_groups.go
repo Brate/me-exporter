@@ -244,11 +244,12 @@ func NewDiskGroupsCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 }
 
 func (dg *diskGroups) Update(ch chan<- prometheus.Metric) error {
-	if err := dg.meSession.DiskGroups(); err != nil {
+	items, err := dg.meSession.DiskGroups()
+	if err != nil {
 		return err
 	}
 
-	for _, dkg := range dg.meSession.diskGroups {
+	for _, dkg := range items {
 		ch <- prometheus.MustNewConstMetric(dg.blocksize.desc, dg.blocksize.tipo, float64(dkg.Blocksize), dkg.Name)
 		ch <- prometheus.MustNewConstMetric(dg.size.desc, dg.size.tipo, float64(dkg.SizeNumeric), dkg.Name)
 		ch <- prometheus.MustNewConstMetric(dg.freespace.desc, dg.freespace.tipo, float64(dkg.FreespaceNumeric), dkg.Name)

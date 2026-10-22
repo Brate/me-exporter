@@ -288,11 +288,12 @@ func NewDisks(me *MeMetrics, logger log.Logger) (Coletor, error) {
 }
 
 func (d disks) Update(ch chan<- prometheus.Metric) error {
-	if err := d.meSession.Disks(); err != nil {
+	items, err := d.meSession.Disks()
+	if err != nil {
 		return err
 	}
 
-	for _, disk := range d.meSession.disks {
+	for _, disk := range items {
 		ch <- prometheus.MustNewConstMetric(d.up.desc, d.up.tipo, 1, disk.Location,
 			disk.Vendor, disk.Model, disk.VirtualDiskSerial, disk.DiskGroup, disk.StoragePoolName)
 		ch <- prometheus.MustNewConstMetric(d.slot.desc, d.slot.tipo, float64(disk.Slot), disk.Location)

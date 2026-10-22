@@ -76,11 +76,12 @@ func NewPoolStatisticsCollector(me *MeMetrics, logger log.Logger) (Coletor, erro
 }
 
 func (p poolStatistics) Update(ch chan<- prometheus.Metric) error {
-	if err := p.meSession.PoolsStatistics(); err != nil {
+	items, err := p.meSession.PoolsStatistics()
+	if err != nil {
 		return err
 	}
 
-	for _, pool := range p.meSession.poolStatistics {
+	for _, pool := range items {
 		ch <- p.numPageAllocations.constMetric(float64(pool.NumPageAllocations), pool.Pool)
 		ch <- p.numPageDeallocations.constMetric(float64(pool.NumPageDeallocations), pool.Pool)
 		ch <- p.numPageUnmaps.constMetric(float64(pool.NumPageUnmaps), pool.Pool)

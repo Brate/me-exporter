@@ -77,11 +77,12 @@ func NewTierCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 }
 
 func (t tier) Update(ch chan<- prometheus.Metric) error {
-	if err := t.meSession.Tiers(); err != nil {
+	items, err := t.meSession.Tiers()
+	if err != nil {
 		return err
 	}
 
-	for _, tier := range t.meSession.tiers {
+	for _, tier := range items {
 		ch <- t.up.constMetric(1, tier.Pool, tier.Tier, tier.SerialNumber)
 		ch <- t.tier.constMetric(float64(tier.TierNumeric), tier.Pool, tier.Tier)
 		ch <- t.poolPercentage.constMetric(float64(tier.PoolPercentage), tier.Pool, tier.Tier)

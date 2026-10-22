@@ -47,11 +47,12 @@ func NewTierStatisticsCollector(me *MeMetrics, logger log.Logger) (Coletor, erro
 }
 
 func (t tierStatistics) Update(ch chan<- prometheus.Metric) error {
-	if err := t.meSession.TierStatistics(); err != nil {
+	items, err := t.meSession.TierStatistics()
+	if err != nil {
 		return err
 	}
 
-	for _, tierS := range t.meSession.tierStatistics {
+	for _, tierS := range items {
 		ch <- t.pagesAllocPerMinute.constMetric(float64(tierS.PagesAllocPerMinute), tierS.Pool, tierS.Tier)
 		ch <- t.pagesDeallocPerMinute.constMetric(float64(tierS.PagesDeallocPerMinute), tierS.Pool, tierS.Tier)
 		ch <- t.pagesReclaimed.constMetric(float64(tierS.PagesReclaimed), tierS.Pool, tierS.Tier)

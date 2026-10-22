@@ -35,11 +35,12 @@ func NewUnwritableCacheCollector(me *MeMetrics, logger log.Logger) (Coletor, err
 }
 
 func (u unwritableCache) Update(ch chan<- prometheus.Metric) error {
-	if err := u.meSession.UnwritableCache(); err != nil {
+	items, err := u.meSession.UnwritableCache()
+	if err != nil {
 		return err
 	}
 
-	for _, uc := range u.meSession.unwritableCache {
+	for _, uc := range items {
 		ch <- u.unwritableAPercentage.constMetric(float64(uc.UnwritableAPercentage))
 		ch <- u.unwritableBPercentage.constMetric(float64(uc.UnwritableBPercentage))
 	}

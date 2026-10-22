@@ -61,13 +61,14 @@ func NewCacheSettingsControllerCollector(me *MeMetrics, logger log.Logger) (Cole
 }
 
 func (c *cacheSettingsController) Update(ch chan<- prometheus.Metric) error {
-	if err := c.meSession.CacheSettings(); err != nil {
+	items, err := c.meSession.CacheSettings()
+	if err != nil {
 		return err
 	}
 
 	//s := c.meSession.cacheSettings
 
-	for _, s := range c.meSession.cacheSettings {
+	for _, s := range items {
 		ch <- prometheus.MustNewConstMetric(c.operationMode.desc, c.operationMode.tipo,
 			float64(s.OperationModeNumeric), s.OperationMode)
 		ch <- prometheus.MustNewConstMetric(c.cacheBlockSize.desc, c.cacheBlockSize.tipo,

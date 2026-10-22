@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"github.com/go-kit/log/level"
 	"github.com/gorilla/mux"
@@ -20,6 +21,9 @@ var (
 )
 
 func main() {
+	flag.Parse()
+	config.LoadConfig()
+
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGHUP)
 

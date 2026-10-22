@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"bytes"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	netUrl "net/url"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -56,57 +58,76 @@ func NomeMetrica(subsystem string, name string) string {
 }
 
 type MeMetrics struct {
-	baseUrl    string
-	instance   string
-	sessionKey string
-	client     *http.Client
+	baseUrl  string
+	instance string
+	client   *http.Client
 
-	controllerStatistics []Me.ControllerStatistics
-	cacheSettings        []Me.SystemCacheSettings
-	diskGroupsStatistics []Me.DiskGroupStatistics
-	diskGroups           []Me.Disk
-	diskStatistic        []Me.DiskStatistic
-	disks                []Me.Drives
-	enclosures           []Me.Enclosure
-	expanderStatus       []Me.SasStatusControllerA
-	fans                 []Me.Fans
-	frus                 []Me.EnclosureFru
-	pools                []Me.Pools
-	poolStatistics       []Me.PoolStatistics
-	serviceTag           []Me.ServiceTagInfo
-	ports                []Me.Ports
-	portStatistics       []Me.HostPortStatistics
-	sensorStatus         []Me.SensorStatus
-	volumes              []Me.Volumes
-	volumeStatistics     []Me.VolumeStatistics
-	tierStatistics       []Me.TierStatistics
-	tiers                []Me.Tiers
-	unwritableCache      []Me.UnwritableCache
-	logger               log.Logger
+	// mu guards sessionKey. loginMu lets only one login run at a time.
+	mu         sync.Mutex
+	sessionKey string
+	loginMu    sync.Mutex
+
+	logger log.Logger
 }
 
 func NewMeMetrics(instance string, logger log.Logger) (me *MeMetrics) {
 	me = &MeMetrics{logger: logger, instance: instance}
+	me.client = me.NewClient()
 
-	aEntry := config.ExporterConfig.FindAuthByInstance(instance)
+	aEntry := config.FindAuth(instance)
 	if aEntry == nil {
 		_ = level.Error(logger).Log("msg", "Erro no aEntry:", aEntry)
 		return
 	}
 
+	// The first Collect logs in (see ensureSession).
 	me.baseUrl = aEntry.Url
-	if err := me.Login(*aEntry); err != nil {
-		_ = level.Error(logger).Log("msg", "Login error on ME",
-			"instance", instance, "error", err)
-
-		return
-	}
-
 	return
+}
+
+func (meMetrics *MeMetrics) getSessionKey() string {
+	meMetrics.mu.Lock()
+	defer meMetrics.mu.Unlock()
+	return meMetrics.sessionKey
+}
+
+func (meMetrics *MeMetrics) setSessionKey(key string) {
+	meMetrics.mu.Lock()
+	defer meMetrics.mu.Unlock()
+	meMetrics.sessionKey = key
+}
+
+// invalidateSession clears the session key only if it is still the key that
+// failed. A key from a newer login stays valid.
+func (meMetrics *MeMetrics) invalidateSession(key string) {
+	meMetrics.mu.Lock()
+	defer meMetrics.mu.Unlock()
+	if meMetrics.sessionKey == key {
+		meMetrics.sessionKey = ""
+	}
+}
+
+// ensureSession logs in if there is no session key. Only one login runs at a
+// time. Concurrent scrapes wait for it and then use the same key.
+func (meMetrics *MeMetrics) ensureSession() error {
+	if meMetrics.getSessionKey() != "" {
+		return nil
+	}
+	meMetrics.loginMu.Lock()
+	defer meMetrics.loginMu.Unlock()
+	if meMetrics.getSessionKey() != "" {
+		return nil
+	}
+	aEntry := config.FindAuth(meMetrics.instance)
+	if aEntry == nil || meMetrics.baseUrl == "" {
+		return fmt.Errorf("no auth entry for %v", meMetrics.instance)
+	}
+	return meMetrics.Login(*aEntry)
 }
 
 type MeCollector struct {
 	instance  string
+	me        *MeMetrics
 	Coletores map[string]Coletor
 	logger    log.Logger
 }
@@ -141,7 +162,7 @@ func newColetores(me *MeMetrics, logger log.Logger) (*MeCollector, error) {
 		lColetores[name] = c
 	}
 
-	return &MeCollector{Coletores: lColetores, logger: logger}, nil
+	return &MeCollector{me: me, Coletores: lColetores, logger: logger}, nil
 }
 func FlushMECollectors() {
 	mutexInitInstancias.Lock()
@@ -157,6 +178,13 @@ type CollectorExecution struct {
 }
 
 func (c *MeCollector) Collect(ch chan<- prometheus.Metric) {
+	if c.me != nil {
+		if err := c.me.ensureSession(); err != nil {
+			_ = level.Error(c.logger).Log("instance", c.instance,
+				"msg", "Login error on ME", "error", err)
+		}
+	}
+
 	wg := sync.WaitGroup{}
 	wg.Add(len(c.Coletores))
 	executionCh := make(chan CollectorExecution, len(c.Coletores))
@@ -185,13 +213,10 @@ func (c *MeCollector) Collect(ch chan<- prometheus.Metric) {
 	_ = level.Info(c.logger).Log("instance", c.instance,
 		"msg", "Scrape completed", "duration", scrapeDuration)
 
-	invalidSessionError := false
 	for exec := range executionCh {
 		if exec.Err != nil {
 			keyvals := []interface{}{"collector", exec.Name,
 				"msg", "Error on collector"}
-			invalidSessionError = invalidSessionError ||
-				(exec.Err != nil && exec.Err.Error() == invalid_session)
 			keyvals = append(keyvals, "error", exec.Err)
 
 			urlError, okError := exec.Err.(*netUrl.Error)
@@ -202,10 +227,8 @@ func (c *MeCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 	}
 
-	// TODO: Somente é necessário limpar se houver erro 401 ou 403
-	if invalidSessionError {
-		c.Coletores = make(map[string]Coletor)
-	}
+	// Do not replace c.Coletores here: other scrapes can read it now.
+	// An invalid session clears the session key, and the next scrape logs in.
 }
 
 func (c *MeCollector) Describe(_ chan<- *prometheus.Desc) {
@@ -220,7 +243,7 @@ func execute(c Coletor, ch chan<- prometheus.Metric) error {
 // ME API Calls
 
 func (meMetrics *MeMetrics) Login(instance config.AuthEntry) (err error) {
-	if meMetrics.sessionKey != "" {
+	if meMetrics.getSessionKey() != "" {
 		return
 	}
 
@@ -232,7 +255,6 @@ func (meMetrics *MeMetrics) Login(instance config.AuthEntry) (err error) {
 		return
 	}
 
-	meMetrics.client = meMetrics.NewClient()
 	resp, err := meMetrics.client.Do(req)
 	if err != nil {
 		return errors.Errorf("request error: %s", err)
@@ -254,19 +276,19 @@ func (meMetrics *MeMetrics) Login(instance config.AuthEntry) (err error) {
 
 	switch httpLogin.Status[0].ResponseTypeNumeric {
 	case 0:
-		meMetrics.sessionKey = httpLogin.Status[0].Response
+		meMetrics.setSessionKey(httpLogin.Status[0].Response)
 	case 1:
 		// TODO: Testar problemas de login
-		meMetrics.sessionKey = ""
+		meMetrics.setSessionKey("")
 		err = fmt.Errorf("erro ao logar em %v", instance.Instance)
 	}
 
 	return
 }
 
-func (meMetrics *MeMetrics) ServiceTag() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) ServiceTag() (result []Me.ServiceTagInfo, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/service-tag-info", meMetrics.baseUrl)
@@ -275,15 +297,11 @@ func (meMetrics *MeMetrics) ServiceTag() (err error) {
 		return
 	}
 
-	st, err := Me.NewMe4ServiceTagInfoFrom(body)
-	if err == nil {
-		meMetrics.serviceTag = st
-	}
-	return
+	return Me.NewMe4ServiceTagInfoFrom(body)
 }
-func (meMetrics *MeMetrics) CacheSettings() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) CacheSettings() (result []Me.SystemCacheSettings, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/cache-parameters", meMetrics.baseUrl)
@@ -293,15 +311,11 @@ func (meMetrics *MeMetrics) CacheSettings() (err error) {
 		return
 	}
 
-	cs, err := Me.NewMe4CacheSettingsFrom(body)
-	if err == nil {
-		meMetrics.cacheSettings = cs
-	}
-	return
+	return Me.NewMe4CacheSettingsFrom(body)
 }
-func (meMetrics *MeMetrics) DiskGroupStatistics() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) DiskGroupStatistics() (result []Me.DiskGroupStatistics, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/disk-group-statistics", meMetrics.baseUrl)
@@ -310,15 +324,11 @@ func (meMetrics *MeMetrics) DiskGroupStatistics() (err error) {
 		return
 	}
 
-	stats, err := Me.NewMe4DiskGroupStatisticsFrom(body)
-	if err == nil {
-		meMetrics.diskGroupsStatistics = stats
-	}
-	return
+	return Me.NewMe4DiskGroupStatisticsFrom(body)
 }
-func (meMetrics *MeMetrics) DiskGroups() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) DiskGroups() (result []Me.Disk, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/disk-groups", meMetrics.baseUrl)
@@ -327,15 +337,11 @@ func (meMetrics *MeMetrics) DiskGroups() (err error) {
 		return
 	}
 
-	dg, err := Me.NewMe4DiskGroupsFrom(body)
-	if err == nil {
-		meMetrics.diskGroups = dg
-	}
-	return
+	return Me.NewMe4DiskGroupsFrom(body)
 }
-func (meMetrics *MeMetrics) DiskStatistics() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) DiskStatistics() (result []Me.DiskStatistic, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/disk-statistics", meMetrics.baseUrl)
@@ -344,15 +350,11 @@ func (meMetrics *MeMetrics) DiskStatistics() (err error) {
 		return
 	}
 
-	ds, err := Me.NewMe4DiskStatisticsFrom(body)
-	if err == nil {
-		meMetrics.diskStatistic = ds
-	}
-	return
+	return Me.NewMe4DiskStatisticsFrom(body)
 }
-func (meMetrics *MeMetrics) Disks() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) Disks() (result []Me.Drives, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/disks", meMetrics.baseUrl)
@@ -361,15 +363,11 @@ func (meMetrics *MeMetrics) Disks() (err error) {
 		return
 	}
 
-	disks, err := Me.NewMe4DisksFrom(body)
-	if err == nil {
-		meMetrics.disks = disks
-	}
-	return
+	return Me.NewMe4DisksFrom(body)
 }
-func (meMetrics *MeMetrics) Enclosures() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) Enclosures() (result []Me.Enclosure, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/enclosures", meMetrics.baseUrl)
@@ -378,15 +376,11 @@ func (meMetrics *MeMetrics) Enclosures() (err error) {
 		return
 	}
 
-	enclosures, err := Me.NewMe4EnclosuresFrom(body)
-	if err == nil {
-		meMetrics.enclosures = enclosures
-	}
-	return
+	return Me.NewMe4EnclosuresFrom(body)
 }
-func (meMetrics *MeMetrics) ExpanderStatus() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) ExpanderStatus() (result []Me.SasStatusControllerA, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/expander-status", meMetrics.baseUrl)
@@ -395,15 +389,11 @@ func (meMetrics *MeMetrics) ExpanderStatus() (err error) {
 		return
 	}
 
-	expanders, err := Me.NewMe4ExpanderStatusFrom(body)
-	if err == nil {
-		meMetrics.expanderStatus = expanders
-	}
-	return
+	return Me.NewMe4ExpanderStatusFrom(body)
 }
-func (meMetrics *MeMetrics) Fans() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) Fans() (result []Me.Fans, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/fans", meMetrics.baseUrl)
@@ -412,15 +402,11 @@ func (meMetrics *MeMetrics) Fans() (err error) {
 		return
 	}
 
-	fans, err := Me.NewMe4FansFrom(body)
-	if err == nil {
-		meMetrics.fans = fans
-	}
-	return
+	return Me.NewMe4FansFrom(body)
 }
-func (meMetrics *MeMetrics) Frus() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) Frus() (result []Me.EnclosureFru, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/frus", meMetrics.baseUrl)
@@ -429,15 +415,11 @@ func (meMetrics *MeMetrics) Frus() (err error) {
 		return
 	}
 
-	frus, err := Me.NewMe4FrusFrom(body)
-	if err == nil {
-		meMetrics.frus = frus
-	}
-	return
+	return Me.NewMe4FrusFrom(body)
 }
-func (meMetrics *MeMetrics) Pools() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) Pools() (result []Me.Pools, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/pools", meMetrics.baseUrl)
@@ -452,15 +434,11 @@ func (meMetrics *MeMetrics) Pools() (err error) {
 	regex := regexp.MustCompile(`"disk-groups":(\s*\d+)`)
 	body = regex.ReplaceAll(body, []byte(`"disk-groups-count":$1`))
 
-	pools, err := Me.NewMe4PoolsFrom(body)
-	if err == nil {
-		meMetrics.pools = pools
-	}
-	return
+	return Me.NewMe4PoolsFrom(body)
 }
-func (meMetrics *MeMetrics) PoolsStatistics() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) PoolsStatistics() (result []Me.PoolStatistics, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/pool-statistics", meMetrics.baseUrl)
@@ -469,15 +447,11 @@ func (meMetrics *MeMetrics) PoolsStatistics() (err error) {
 		return
 	}
 
-	stats, err := Me.NewMe4PoolStatisticsFrom(body)
-	if err == nil {
-		meMetrics.poolStatistics = stats
-	}
-	return
+	return Me.NewMe4PoolStatisticsFrom(body)
 }
-func (meMetrics *MeMetrics) Ports() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) Ports() (result []Me.Ports, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/ports", meMetrics.baseUrl)
@@ -486,32 +460,24 @@ func (meMetrics *MeMetrics) Ports() (err error) {
 		return
 	}
 
-	ports, err := Me.NewMe4PortsFrom(body)
-	if err == nil {
-		meMetrics.ports = ports
-	}
-	return
+	return Me.NewMe4PortsFrom(body)
 }
-func (meMetrics *MeMetrics) PortStatistics() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf("invalid session")
+func (meMetrics *MeMetrics) PortStatistics() (result []Me.HostPortStatistics, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf("invalid session")
 	}
 
 	url := fmt.Sprintf("%v/show/host-port-statistics", meMetrics.baseUrl)
 	body, err := meMetrics.ClientDo(url)
 	if err != nil {
-		return errors.Errorf("request error: %s", err)
+		return nil, errors.Errorf("request error: %s", err)
 	}
 
-	portStats, err := Me.NewMe4PortStatisticsFrom(body)
-	if err == nil {
-		meMetrics.portStatistics = portStats
-	}
-	return
+	return Me.NewMe4PortStatisticsFrom(body)
 }
-func (meMetrics *MeMetrics) SensorStatus() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) SensorStatus() (result []Me.SensorStatus, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/sensor-status", meMetrics.baseUrl)
@@ -520,15 +486,11 @@ func (meMetrics *MeMetrics) SensorStatus() (err error) {
 		return
 	}
 
-	status, err := Me.NewMe4SensorStatusFrom(body)
-	if err == nil {
-		meMetrics.sensorStatus = status
-	}
-	return
+	return Me.NewMe4SensorStatusFrom(body)
 }
-func (meMetrics *MeMetrics) ControllerStatistics() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) ControllerStatistics() (result []Me.ControllerStatistics, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/controller-statistics/both", meMetrics.baseUrl)
@@ -537,15 +499,11 @@ func (meMetrics *MeMetrics) ControllerStatistics() (err error) {
 		return
 	}
 
-	stats, err := Me.NewMe4ControllerStatisticsFrom(body)
-	if err == nil {
-		meMetrics.controllerStatistics = stats
-	}
-	return
+	return Me.NewMe4ControllerStatisticsFrom(body)
 }
-func (meMetrics *MeMetrics) Volumes() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) Volumes() (result []Me.Volumes, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/volumes", meMetrics.baseUrl)
@@ -554,15 +512,11 @@ func (meMetrics *MeMetrics) Volumes() (err error) {
 		return
 	}
 
-	volumesMe, err := Me.NewMe4VolumesFrom(body)
-	if err == nil {
-		meMetrics.volumes = volumesMe
-	}
-	return
+	return Me.NewMe4VolumesFrom(body)
 }
-func (meMetrics *MeMetrics) VolumeStatistics() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) VolumeStatistics() (result []Me.VolumeStatistics, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/volume-statistics", meMetrics.baseUrl)
@@ -571,15 +525,11 @@ func (meMetrics *MeMetrics) VolumeStatistics() (err error) {
 		return
 	}
 
-	stats, err := Me.NewMe4VolumeStatisticsFrom(body)
-	if err == nil {
-		meMetrics.volumeStatistics = stats
-	}
-	return
+	return Me.NewMe4VolumeStatisticsFrom(body)
 }
-func (meMetrics *MeMetrics) TierStatistics() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) TierStatistics() (result []Me.TierStatistics, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/tier-statistics/tier/all", meMetrics.baseUrl)
@@ -588,15 +538,11 @@ func (meMetrics *MeMetrics) TierStatistics() (err error) {
 		return
 	}
 
-	stats, err := Me.NewMe4TierStatisticsFrom(body)
-	if err == nil {
-		meMetrics.tierStatistics = stats
-	}
-	return
+	return Me.NewMe4TierStatisticsFrom(body)
 }
-func (meMetrics *MeMetrics) Tiers() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) Tiers() (result []Me.Tiers, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/tiers/tier/all", meMetrics.baseUrl)
@@ -605,15 +551,11 @@ func (meMetrics *MeMetrics) Tiers() (err error) {
 		return
 	}
 
-	tiers, err := Me.NewMe4TiersFrom(body)
-	if err == nil {
-		meMetrics.tiers = tiers
-	}
-	return
+	return Me.NewMe4TiersFrom(body)
 }
-func (meMetrics *MeMetrics) UnwritableCache() (err error) {
-	if meMetrics.sessionKey == "" {
-		return fmt.Errorf(invalid_session)
+func (meMetrics *MeMetrics) UnwritableCache() (result []Me.UnwritableCache, err error) {
+	if meMetrics.getSessionKey() == "" {
+		return nil, fmt.Errorf(invalid_session)
 	}
 
 	url := fmt.Sprintf("%v/show/unwritable-cache", meMetrics.baseUrl)
@@ -622,11 +564,7 @@ func (meMetrics *MeMetrics) UnwritableCache() (err error) {
 		return
 	}
 
-	cache, err := Me.NewMe4UnwritableCacheFrom(body)
-	if err == nil {
-		meMetrics.unwritableCache = cache
-	}
-	return
+	return Me.NewMe4UnwritableCacheFrom(body)
 }
 
 // Me4Request _-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-
@@ -634,8 +572,8 @@ func (meMetrics *MeMetrics) UnwritableCache() (err error) {
 func (meMetrics *MeMetrics) Me4Request(url string) (req *http.Request, err error) {
 	req, err = http.NewRequest("GET", url, nil)
 	req.Header.Add("dataType", "json")
-	if meMetrics.sessionKey != "" {
-		req.Header.Add("sessionKey", meMetrics.sessionKey)
+	if key := meMetrics.getSessionKey(); key != "" {
+		req.Header.Add("sessionKey", key)
 	}
 	return
 }
@@ -669,5 +607,31 @@ func (meMetrics *MeMetrics) ClientDo(urlMe string) ([]byte, error) {
 		}
 	}()
 
+	if isInvalidSession(body) {
+		meMetrics.invalidateSession(req.Header.Get("sessionKey"))
+		return nil, fmt.Errorf(invalid_session)
+	}
+
 	return body, nil
+}
+
+// isInvalidSession tells if the ME status block rejects the session key.
+func isInvalidSession(body []byte) bool {
+	// Quick check first, so most bodies are not decoded two times.
+	if !bytes.Contains(body, []byte("nvalid session")) {
+		return false
+	}
+	reply := struct {
+		Status []Me.Status `json:"status"`
+	}{}
+	if json.Unmarshal(body, &reply) != nil {
+		return false
+	}
+	for _, st := range reply.Status {
+		if st.ResponseTypeNumeric != 0 &&
+			strings.Contains(strings.ToLower(st.Response), "invalid session") {
+			return true
+		}
+	}
+	return false
 }
