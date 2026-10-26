@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -135,8 +136,8 @@ func NewVolumeStatisticsCollector(me *MeMetrics, logger log.Logger) (Coletor, er
 	}, nil
 }
 
-func (v volumeStatistics) Update(ch chan<- prometheus.Metric) error {
-	items, err := v.meSession.VolumeStatistics()
+func (v volumeStatistics) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := v.meSession.VolumeStatistics(ctx)
 	if err != nil {
 		return err
 	}

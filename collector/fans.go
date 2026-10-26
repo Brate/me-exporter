@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -51,8 +52,8 @@ func NewFansCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 	}, nil
 }
 
-func (f fans) Update(ch chan<- prometheus.Metric) error {
-	items, err := f.meSession.Fans()
+func (f fans) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := f.meSession.Fans(ctx)
 	if err != nil {
 		return err
 	}

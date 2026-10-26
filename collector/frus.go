@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 	h "me_exporter/app/helpers"
@@ -27,8 +28,8 @@ func NewFruCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 		logger: logger,
 	}, nil
 }
-func (f fru) Update(ch chan<- prometheus.Metric) error {
-	items, err := f.meSession.Frus()
+func (f fru) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := f.meSession.Frus(ctx)
 	if err != nil {
 		return err
 	}

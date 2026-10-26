@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -34,8 +35,8 @@ func NewUnwritableCacheCollector(me *MeMetrics, logger log.Logger) (Coletor, err
 	}, nil
 }
 
-func (u unwritableCache) Update(ch chan<- prometheus.Metric) error {
-	items, err := u.meSession.UnwritableCache()
+func (u unwritableCache) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := u.meSession.UnwritableCache(ctx)
 	if err != nil {
 		return err
 	}

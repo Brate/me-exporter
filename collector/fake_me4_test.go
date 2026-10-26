@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"me_exporter/config"
 )
@@ -25,6 +26,8 @@ type fakeME4 struct {
 
 	logins   atomic.Int32 // number of GET /api/login/<hash> calls
 	failNext atomic.Bool  // reject the next show request as an invalid session
+	delay    atomic.Int64 // wait this many nanoseconds before each show reply
+	truncate atomic.Bool  // cut the next show reply short, as a stalled controller does
 
 	mu      sync.Mutex
 	keys    map[string]bool
@@ -109,6 +112,13 @@ func (f *fakeME4) serve(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(map[string]any{"status": meStatus(0, "Success", key)})
 
 	case strings.HasPrefix(path, "/api/show/"):
+		if d := time.Duration(f.delay.Load()); d > 0 {
+			select {
+			case <-time.After(d):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		key := r.Header.Get("sessionKey")
 		f.mu.Lock()
 		valid := f.keys[key]
@@ -119,6 +129,13 @@ func (f *fakeME4) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		if !valid {
 			_ = enc.Encode(map[string]any{"status": meStatus(1, "Error", "Invalid sessionkey")})
+			return
+		}
+
+		if f.truncate.CompareAndSwap(true, false) {
+			// Promise more bytes than we send. The server then drops the connection.
+			w.Header().Set("Content-Length", "1000")
+			_, _ = io.WriteString(w, `{"status": [`)
 			return
 		}
 

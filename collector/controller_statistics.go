@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -117,8 +118,8 @@ func NewControllerStatisticsCollector(me *MeMetrics, logger log.Logger) (Coletor
 	}, nil
 }
 
-func (c *controllerStatisticsCollector) Update(ch chan<- prometheus.Metric) error {
-	items, err := c.meSession.ControllerStatistics()
+func (c *controllerStatisticsCollector) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := c.meSession.ControllerStatistics(ctx)
 	if err != nil {
 		return err
 	}

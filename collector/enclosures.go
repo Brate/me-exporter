@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"me_exporter/Me"
@@ -362,8 +363,8 @@ func NewEnclosuresCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 	}, nil
 }
 
-func (e enclosures) Update(ch chan<- prometheus.Metric) error {
-	items, err := e.meSession.Enclosures()
+func (e enclosures) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := e.meSession.Enclosures(ctx)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -46,8 +47,8 @@ func NewTierStatisticsCollector(me *MeMetrics, logger log.Logger) (Coletor, erro
 	}, nil
 }
 
-func (t tierStatistics) Update(ch chan<- prometheus.Metric) error {
-	items, err := t.meSession.TierStatistics()
+func (t tierStatistics) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := t.meSession.TierStatistics(ctx)
 	if err != nil {
 		return err
 	}

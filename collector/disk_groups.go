@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -243,8 +244,8 @@ func NewDiskGroupsCollector(me *MeMetrics, logger log.Logger) (Coletor, error) {
 	}, nil
 }
 
-func (dg *diskGroups) Update(ch chan<- prometheus.Metric) error {
-	items, err := dg.meSession.DiskGroups()
+func (dg *diskGroups) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := dg.meSession.DiskGroups(ctx)
 	if err != nil {
 		return err
 	}

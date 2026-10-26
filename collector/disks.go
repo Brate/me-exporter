@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -287,8 +288,8 @@ func NewDisks(me *MeMetrics, logger log.Logger) (Coletor, error) {
 	}, nil
 }
 
-func (d disks) Update(ch chan<- prometheus.Metric) error {
-	items, err := d.meSession.Disks()
+func (d disks) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := d.meSession.Disks(ctx)
 	if err != nil {
 		return err
 	}

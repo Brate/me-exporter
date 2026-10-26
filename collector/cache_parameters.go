@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -60,8 +61,8 @@ func NewCacheSettingsControllerCollector(me *MeMetrics, logger log.Logger) (Cole
 	}, nil
 }
 
-func (c *cacheSettingsController) Update(ch chan<- prometheus.Metric) error {
-	items, err := c.meSession.CacheSettings()
+func (c *cacheSettingsController) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := c.meSession.CacheSettings(ctx)
 	if err != nil {
 		return err
 	}

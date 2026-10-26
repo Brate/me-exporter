@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"context"
 	"github.com/go-kit/log"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -29,8 +30,8 @@ func NewServiceTagInfoCollector(me *MeMetrics, logger log.Logger) (Coletor, erro
 
 }
 
-func (s serviceTagInfo) Update(ch chan<- prometheus.Metric) error {
-	items, err := s.meSession.ServiceTag()
+func (s serviceTagInfo) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
+	items, err := s.meSession.ServiceTag(ctx)
 	if err != nil {
 		return err
 	}
