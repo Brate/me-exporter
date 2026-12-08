@@ -63,3 +63,33 @@ func TestClientDoReportsShortBody(t *testing.T) {
 		t.Fatalf("ClientDo error = %v, want a read body error", err)
 	}
 }
+
+// A failed login must not write the login hash or the login URL to the log.
+func TestLoginFailureDoesNotLogHash(t *testing.T) {
+	f := newFakeME4(t)
+	target := newTarget()
+	useTestConfig(t, map[string]string{target: f.srv.URL + "/api"})
+	var buf bytes.Buffer
+	logger := log.NewLogfmtLogger(log.NewSyncWriter(&buf))
+	me := NewMeMetrics(target, logger)
+	col, err := NewMECollectors(target, me, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.Close()
+
+	if _, err := gather(col); err != nil {
+		t.Fatalf("scrape of a down controller: %v", err)
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, "Login error on ME") {
+		t.Fatalf("failed login was not logged\n%s", out)
+	}
+	if strings.Contains(out, "not-a-real-hash") {
+		t.Errorf("log shows the login hash\n%s", out)
+	}
+	if strings.Contains(out, "/login/") {
+		t.Errorf("log shows the login URL\n%s", out)
+	}
+}
