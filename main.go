@@ -17,7 +17,7 @@ import (
 
 var (
 	sha1ver string
-	Version = "0.0.0.dev"
+	Version = "1.0.0"
 )
 
 func main() {
