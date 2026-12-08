@@ -296,6 +296,29 @@ func (c *MeCollector) Describe(_ chan<- *prometheus.Desc) {
 // _-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-
 // ME API Calls
 
+// redactLoginError removes the login URL and the login hash from an error.
+// Go puts the request URL in *url.Error, and that URL contains the hash.
+func redactLoginError(err error, loginURL, hash string) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	var uerr *netUrl.Error
+	if errors.As(err, &uerr) && uerr.Err != nil {
+		msg = uerr.Err.Error()
+		if uerr.Op != "" {
+			msg = uerr.Op + ": " + msg
+		}
+	}
+	if loginURL != "" {
+		msg = strings.ReplaceAll(msg, loginURL, "<redacted>")
+	}
+	if hash != "" {
+		msg = strings.ReplaceAll(msg, hash, "<redacted>")
+	}
+	return msg
+}
+
 func (meMetrics *MeMetrics) Login(ctx context.Context, instance config.AuthEntry) (err error) {
 	if meMetrics.getSessionKey() != "" {
 		return
@@ -305,13 +328,14 @@ func (meMetrics *MeMetrics) Login(ctx context.Context, instance config.AuthEntry
 		instance.Hash)
 	req, err := meMetrics.Me4Request(ctx, url)
 	if err != nil {
+		err = fmt.Errorf("request error: %s", redactLoginError(err, url, instance.Hash))
 		_ = level.Error(meMetrics.logger).Log("msg", "Erro ao criar request", "error", err)
 		return
 	}
 
 	resp, err := meMetrics.client.Do(req)
 	if err != nil {
-		return errors.Errorf("request error: %s", err)
+		return errors.Errorf("request error: %s", redactLoginError(err, url, instance.Hash))
 	}
 
 	body, err := io.ReadAll(resp.Body)
