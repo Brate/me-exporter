@@ -17,10 +17,13 @@ import (
 
 var (
 	sha1ver string
-	Version = "1.0.0"
+	Version = "1.1.0"
 )
 
 func main() {
+	if len(os.Args) > 1 && isCLICommand(os.Args[1:]) {
+		os.Exit(runCLI(os.Args[1:], newStdTerm(os.Stdin, os.Stderr), os.Getenv, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "hash" {
 		if err := runHash(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, "error:", err)
